@@ -1,0 +1,9 @@
+# Dependencies and local secrets never go in the repository (CLAUDE.md §11).
+node_modules/
+.env
+.env.test
+# Both hold the throwaway pos_dev password.
+db/mysql/local.cnf
+db/mysql/create_dev_user.sql
+# draw.io editor autosaves
+*.dtmp

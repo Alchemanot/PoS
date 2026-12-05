@@ -1,0 +1,16 @@
+{
+  "name": "pos",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "workspaces": ["shared"],
+  "scripts": {
+    "test": "npm test --workspaces --if-present && node --env-file=.env.test --test tools/*.test.js",
+    "migrate": "node --env-file=.env tools/migrate.js",
+    "check:schema": "python tools/gen_schema_drawio.py && git diff --exit-code -- db/mysql pos_schema.drawio",
+    "ci": "npm run check:schema && npm test"
+  },
+  "dependencies": {
+    "mysql2": "^3.15.0"
+  }
+}

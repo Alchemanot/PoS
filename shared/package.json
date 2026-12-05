@@ -1,0 +1,12 @@
+{
+  "name": "shared",
+  "private": true,
+  "type": "module",
+  "exports": { "./*": "./src/*.js" },
+  "scripts": {
+    "test": "node --env-file=../.env.test --test"
+  },
+  "dependencies": {
+    "mysql2": "^3.15.0"
+  }
+}
