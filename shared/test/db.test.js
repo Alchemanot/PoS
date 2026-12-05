@@ -61,6 +61,14 @@ test('idempotency: a key reused on another endpoint is refused', async () => {
   await assert.rejects(once(tx, { key, endpoint: 'POST /b' }, async () => ({})), { status: 422, code: 'KEY_REUSED' });
 });
 
+// G4: the same key with a different body on the same endpoint is refused, not answered with the old response.
+test('idempotency: a key reused with another body is refused', async () => {
+  const key = uuidv7(), req = { key, endpoint: 'POST /lines' };
+  assert.deepEqual(await once(tx, { ...req, body: { qty: 1 } }, async () => ({ ok: 1 })), { ok: 1 });
+  assert.deepEqual(await once(tx, { ...req, body: { qty: 1 } }, async () => ({ ok: 2 })), { ok: 1 }); // same body: replay
+  await assert.rejects(once(tx, { ...req, body: { qty: 2 } }, async () => ({})), { status: 422, code: 'KEY_REUSED' });
+});
+
 // Failed work stores no response, so the client's retry runs it again.
 test('idempotency: failed work stores nothing', async () => {
   const key = uuidv7();

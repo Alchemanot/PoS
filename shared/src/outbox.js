@@ -15,8 +15,8 @@ export async function enqueue(conn, { entityType, entityId, payload }) {
   const eventId = uuidv7(), seq = Number(next); // BIGINT arrives as a string
   // Insert the event; it becomes visible to the sender only when the caller commits.
   await conn.query(
-    `INSERT INTO hub_outbox_event (event_id, entity_type, entity_id, seq, payload, delivered, attempts, created_at)
-     VALUES (:eventId, :entityType, :entityId, :seq, :payload, FALSE, 0, UTC_TIMESTAMP(6))`,
+    `INSERT INTO hub_outbox_event (event_id, entity_type, entity_id, seq, payload, status, attempts, next_attempt_at, created_at)
+     VALUES (:eventId, :entityType, :entityId, :seq, :payload, 'pending', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
     { eventId, entityType, entityId, seq, payload: JSON.stringify(payload) });
   return { eventId, seq };
 }

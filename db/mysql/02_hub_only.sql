@@ -9,12 +9,14 @@ CREATE TABLE `hub_outbox_event` (
   `entity_id` CHAR(36) NOT NULL,
   `seq` BIGINT NOT NULL,
   `payload` JSON NOT NULL,
-  `delivered` BOOLEAN NOT NULL,
+  `status` VARCHAR(255) NOT NULL,
   `attempts` INT NOT NULL,
+  `next_attempt_at` DATETIME(6) NOT NULL,
   `last_error` TEXT,
   `created_at` DATETIME(6) NOT NULL,
   UNIQUE KEY `uq_outbox_seq` (`entity_type`, `entity_id`, `seq`),
-  KEY `ix_outbox_pending` (`delivered`, `created_at`),
+  KEY `ix_outbox_pending` (`status`, `created_at`),
+  CHECK (`status` IN ('pending','delivered','dead')),
   PRIMARY KEY (`event_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -25,8 +27,11 @@ CREATE TABLE `hub_print_job` (
   `status` VARCHAR(255) NOT NULL,
   `is_copy` BOOLEAN NOT NULL,
   `attempts` INT NOT NULL,
+  `next_attempt_at` DATETIME(6) NOT NULL,
   `last_error` TEXT,
   `acked_at` DATETIME(6),
+  KEY `ix_print_job_due` (`status`, `next_attempt_at`),
+  CHECK (`status` IN ('pending','sent','acked','failed','dead')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -35,9 +40,12 @@ CREATE TABLE `hub_fiscal_queue` (
   `sale_id` CHAR(36) NOT NULL,
   `status` VARCHAR(255) NOT NULL,
   `attempts` INT NOT NULL,
+  `next_attempt_at` DATETIME(6) NOT NULL,
   `idempotency_key` CHAR(36) NOT NULL,
   `last_error` TEXT,
   UNIQUE KEY `uq_hub_fiscal_queue_idempotency_key` (`idempotency_key`),
+  KEY `ix_fiscal_queue_due` (`status`, `next_attempt_at`),
+  CHECK (`status` IN ('pending','printing','done','dead')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -45,8 +53,55 @@ CREATE TABLE `hub_cached_roster` (
   `employee_id` CHAR(36) NOT NULL,
   `pin_hash` VARCHAR(255) NOT NULL,
   `role_ids` JSON NOT NULL,
+  `failed_pin_count` INT NOT NULL,
+  `locked_until` DATETIME(6),
   `synced_at` DATETIME(6) NOT NULL,
   PRIMARY KEY (`employee_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `hub_inbox_event` (
+  `event_id` CHAR(36) NOT NULL,
+  `seq` BIGINT NOT NULL,
+  `outcome` VARCHAR(255) NOT NULL,
+  `applied_at` DATETIME(6) NOT NULL,
+  CHECK (`outcome` IN ('applied','skipped')),
+  PRIMARY KEY (`event_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `hub_device_delivery` (
+  `id` CHAR(36) NOT NULL,
+  `device_id` CHAR(36) NOT NULL,
+  `event_type` VARCHAR(255) NOT NULL,
+  `ref_id` CHAR(36) NOT NULL,
+  `status` VARCHAR(255) NOT NULL,
+  `attempts` INT NOT NULL,
+  `next_attempt_at` DATETIME(6) NOT NULL,
+  `acked_at` DATETIME(6),
+  `last_error` TEXT,
+  `created_at` DATETIME(6) NOT NULL,
+  KEY `ix_delivery_due` (`status`, `next_attempt_at`),
+  CHECK (`event_type` IN ('kitchen_ticket','approval_request','service_request')),
+  CHECK (`status` IN ('pending','sent','acked','dead')),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `hub_terminal_request` (
+  `id` CHAR(36) NOT NULL,
+  `payment_id` CHAR(36) NOT NULL,
+  `terminal_device_id` CHAR(36) NOT NULL,
+  `request_type` VARCHAR(255) NOT NULL,
+  `status` VARCHAR(255) NOT NULL,
+  `request_payload` JSON NOT NULL,
+  `response_payload` JSON,
+  `attempts` INT NOT NULL,
+  `last_error` TEXT,
+  `created_at` DATETIME(6) NOT NULL,
+  `active_terminal_id` CHAR(36) AS (IF(`status` IN ('sent','unknown'), `terminal_device_id`, NULL)) STORED,
+  UNIQUE KEY `uq_one_attempt_per_terminal` (`active_terminal_id`),
+  KEY `ix_terminal_request_state` (`status`, `created_at`),
+  CHECK (`request_type` IN ('sale','refund','void','status')),
+  CHECK (`status` IN ('sent','approved','declined','not_found','unknown','failed')),
+  PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Foreign keys last, so table order doesn't matter
@@ -54,3 +109,6 @@ ALTER TABLE `hub_print_job` ADD CONSTRAINT `fk_hub_print_job_kitchen_ticket_id` 
 ALTER TABLE `hub_print_job` ADD CONSTRAINT `fk_hub_print_job_device_id` FOREIGN KEY (`device_id`) REFERENCES `device` (`id`);
 ALTER TABLE `hub_fiscal_queue` ADD CONSTRAINT `fk_hub_fiscal_queue_sale_id` FOREIGN KEY (`sale_id`) REFERENCES `sale` (`id`);
 ALTER TABLE `hub_cached_roster` ADD CONSTRAINT `fk_hub_cached_roster_employee_id` FOREIGN KEY (`employee_id`) REFERENCES `employee` (`id`);
+ALTER TABLE `hub_device_delivery` ADD CONSTRAINT `fk_hub_device_delivery_device_id` FOREIGN KEY (`device_id`) REFERENCES `device` (`id`);
+ALTER TABLE `hub_terminal_request` ADD CONSTRAINT `fk_hub_terminal_request_payment_id` FOREIGN KEY (`payment_id`) REFERENCES `payment` (`id`);
+ALTER TABLE `hub_terminal_request` ADD CONSTRAINT `fk_hub_terminal_request_terminal_device_id` FOREIGN KEY (`terminal_device_id`) REFERENCES `device` (`id`);

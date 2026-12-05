@@ -133,6 +133,8 @@ CREATE TABLE `device` (
   `status` VARCHAR(255) NOT NULL,
   `last_seen_at` DATETIME(6),
   UNIQUE KEY `uq_device_enrolment_cert_fingerprint` (`enrolment_cert_fingerprint`),
+  CHECK (`kind` IN ('cashier','waiter','kds','bar','printer','terminal')),
+  CHECK (`status` IN ('pending','active','revoked')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -250,6 +252,7 @@ CREATE TABLE `prep_station` (
   `name` VARCHAR(255) NOT NULL,
   `kind` VARCHAR(255) NOT NULL,
   `is_fallback` BOOLEAN NOT NULL,
+  CHECK (`kind` IN ('kitchen','bar','packer')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -278,6 +281,7 @@ CREATE TABLE `discount` (
   `value` INT NOT NULL,
   `requires_approval` BOOLEAN NOT NULL,
   `combinable` BOOLEAN NOT NULL,
+  CHECK (`kind` IN ('percent','amount')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -295,6 +299,7 @@ CREATE TABLE `reason_code` (
   `kind` VARCHAR(255) NOT NULL,
   `code` VARCHAR(255) NOT NULL,
   `label` VARCHAR(255) NOT NULL,
+  CHECK (`kind` IN ('void','discount','refund','comp','no_sale','cash','waste')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -313,6 +318,7 @@ CREATE TABLE `orders` (
   `closed_at` DATETIME(6),
   UNIQUE KEY `uq_orders_idempotency_key` (`idempotency_key`),
   KEY `ix_orders_open` (`venue_id`, `status`),
+  CHECK (`status` IN ('open','closed','cancelled')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -322,9 +328,12 @@ CREATE TABLE `table_session` (
   `order_id` CHAR(36),
   `qr_session_token` VARCHAR(255) NOT NULL,
   `locked_by_device_id` CHAR(36),
+  `locked_at` DATETIME(6),
   `opened_at` DATETIME(6) NOT NULL,
   `closed_at` DATETIME(6),
   UNIQUE KEY `uq_table_session_qr_session_token` (`qr_session_token`),
+  `open_table_id` CHAR(36) AS (IF(`closed_at` IS NULL, `dining_table_id`, NULL)) STORED,
+  UNIQUE KEY `uq_one_open_session_per_table` (`open_table_id`),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -337,6 +346,7 @@ CREATE TABLE `order_check` (
   `total_minor` BIGINT NOT NULL,
   `version` INT NOT NULL,
   UNIQUE KEY `uq_check_number` (`order_id`, `number`),
+  CHECK (`status` IN ('open','paid','voided')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -413,6 +423,7 @@ CREATE TABLE `kitchen_ticket` (
   `is_copy` BOOLEAN NOT NULL,
   `fired_at` DATETIME(6),
   `bumped_at` DATETIME(6),
+  CHECK (`status` IN ('held','fired','preparing','ready','bumped','cancelled')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -468,6 +479,7 @@ CREATE TABLE `refund` (
   `idempotency_key` CHAR(36) NOT NULL,
   `created_at` DATETIME(6) NOT NULL,
   UNIQUE KEY `uq_refund_idempotency_key` (`idempotency_key`),
+  CHECK (`status` IN ('pending','approved','declined','unknown','failed')),
   CHECK (`amount_minor` > 0),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -504,6 +516,7 @@ CREATE TABLE `cash_movement` (
   `reason_code_id` CHAR(36) NOT NULL,
   `employee_id` CHAR(36) NOT NULL,
   `created_at` DATETIME(6) NOT NULL,
+  CHECK (`kind` IN ('pay_in','pay_out','drop','no_sale')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -517,6 +530,7 @@ CREATE TABLE `fiscal_device` (
   `active` BOOLEAN NOT NULL,
   UNIQUE KEY `uq_fiscal_device_serial_number` (`serial_number`),
   CHECK (`role` IN ('main','backup')),
+  CHECK (`status` IN ('ok','paper_out','error','offline','unknown')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -624,6 +638,7 @@ CREATE TABLE `stock_movement` (
   `ref_id` CHAR(36),
   `employee_id` CHAR(36),
   `created_at` DATETIME(6) NOT NULL,
+  CHECK (`kind` IN ('sale','refund','purchase','waste','count','adjustment')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -633,6 +648,7 @@ CREATE TABLE `stock_count` (
   `counted_by` CHAR(36) NOT NULL,
   `status` VARCHAR(255) NOT NULL,
   `counted_at` DATETIME(6) NOT NULL,
+  CHECK (`status` IN ('open','completed','cancelled')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -689,6 +705,8 @@ CREATE TABLE `reconciliation_item` (
   `status` VARCHAR(255) NOT NULL,
   `resolved_by` CHAR(36),
   `resolution_reason` TEXT,
+  CHECK (`kind` IN ('payment_declined','payment_unknown','settlement_mismatch','fiscal_mismatch','totals_mismatch')),
+  CHECK (`status` IN ('open','resolved')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -702,6 +720,7 @@ CREATE TABLE `schema_migrations` (
 CREATE TABLE `idempotency_record` (
   `key` CHAR(36) NOT NULL,
   `endpoint` VARCHAR(255) NOT NULL,
+  `request_hash` VARCHAR(255) NOT NULL,
   `response` JSON NOT NULL,
   `created_at` DATETIME(6) NOT NULL,
   PRIMARY KEY (`key`)
@@ -723,6 +742,7 @@ CREATE TABLE `operation_log` (
   `created_at` DATETIME(6) NOT NULL,
   KEY `ix_oplog_kind_time` (`kind`, `created_at`),
   CHECK (`outcome` IN ('success','fail','timeout','unknown')),
+  CHECK (REGEXP_LIKE(`kind`, '^(terminal|fiscal|printer|cloud|efaktura)[.][a-z_]+$', 'c')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -741,7 +761,48 @@ CREATE TABLE `notification` (
   `read_at` DATETIME(6),
   `acknowledged_by` CHAR(36),
   KEY `ix_notification_inbox` (`recipient_employee_id`, `read_at`),
+  CHECK (`kind` IN ('order_ready','device_failure','setup','approval','service_request','manager_alert')),
   CHECK (`severity` IN ('info','warning','critical')),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `sync_cursor` (
+  `id` CHAR(36) NOT NULL,
+  `peer_type` VARCHAR(255) NOT NULL,
+  `peer_id` CHAR(36) NOT NULL,
+  `direction` VARCHAR(255) NOT NULL,
+  `last_seq` BIGINT NOT NULL,
+  `updated_at` DATETIME(6) NOT NULL,
+  UNIQUE KEY `uq_sync_cursor` (`peer_type`, `peer_id`, `direction`),
+  CHECK (`peer_type` IN ('cloud','hub','device')),
+  CHECK (`direction` IN ('up','down')),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `dead_letter` (
+  `id` CHAR(36) NOT NULL,
+  `source_table` VARCHAR(255) NOT NULL,
+  `ref_id` CHAR(36) NOT NULL,
+  `payload` JSON NOT NULL,
+  `error` TEXT NOT NULL,
+  `failed_at` DATETIME(6) NOT NULL,
+  `resolved_by` CHAR(36),
+  `resolved_at` DATETIME(6),
+  KEY `ix_dead_letter_open` (`resolved_at`, `failed_at`),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `service_request` (
+  `id` CHAR(36) NOT NULL,
+  `table_session_id` CHAR(36) NOT NULL,
+  `kind` VARCHAR(255) NOT NULL,
+  `status` VARCHAR(255) NOT NULL,
+  `created_at` DATETIME(6) NOT NULL,
+  `handled_by` CHAR(36),
+  `handled_at` DATETIME(6),
+  KEY `ix_service_request_open` (`status`, `created_at`),
+  CHECK (`kind` IN ('call_waiter','bill')),
+  CHECK (`status` IN ('open','handled','cancelled')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -873,3 +934,6 @@ ALTER TABLE `notification` ADD CONSTRAINT `fk_notification_venue_id` FOREIGN KEY
 ALTER TABLE `notification` ADD CONSTRAINT `fk_notification_recipient_employee_id` FOREIGN KEY (`recipient_employee_id`) REFERENCES `employee` (`id`);
 ALTER TABLE `notification` ADD CONSTRAINT `fk_notification_recipient_role_id` FOREIGN KEY (`recipient_role_id`) REFERENCES `role` (`id`);
 ALTER TABLE `notification` ADD CONSTRAINT `fk_notification_acknowledged_by` FOREIGN KEY (`acknowledged_by`) REFERENCES `employee` (`id`);
+ALTER TABLE `dead_letter` ADD CONSTRAINT `fk_dead_letter_resolved_by` FOREIGN KEY (`resolved_by`) REFERENCES `employee` (`id`);
+ALTER TABLE `service_request` ADD CONSTRAINT `fk_service_request_table_session_id` FOREIGN KEY (`table_session_id`) REFERENCES `table_session` (`id`);
+ALTER TABLE `service_request` ADD CONSTRAINT `fk_service_request_handled_by` FOREIGN KEY (`handled_by`) REFERENCES `employee` (`id`);

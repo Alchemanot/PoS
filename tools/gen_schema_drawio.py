@@ -79,7 +79,7 @@ GROUPS = [
                     "source text", "dining_option text", "status text", "version int",
                     "idempotency_key uuid UQ", "opened_at timestamptz", "closed_at timestamptz?"]),
         ("table_session", ["id uuid PK", "dining_table_id uuid >dining_table", "order_id uuid? >orders",
-                           "qr_session_token text UQ", "locked_by_device_id uuid? >device",
+                           "qr_session_token text UQ", "locked_by_device_id uuid? >device", "locked_at timestamptz?",
                            "opened_at timestamptz", "closed_at timestamptz?"]),
         ("order_check", ["id uuid PK", "order_id uuid >orders", "number int", "status text",
                          "locked_for_payment boolean", "total_minor bigint", "version int"]),
@@ -185,10 +185,10 @@ GROUPS = [
     ("Sync & infrastructure", "#d0cee2", [
         # one row per applied migration file; written by tools/migrate.js and stamped by tools/load_db.ps1
         ("schema_migrations", ["version text PK", "checksum text", "applied_at timestamptz"]),
-        ("idempotency_record", ["key uuid PK", "endpoint text", "response jsonb", "created_at timestamptz"]),
+        ("idempotency_record", ["key uuid PK", "endpoint text", "request_hash text", "response jsonb", "created_at timestamptz"]),
         ("hub_outbox_event", ["event_id uuid PK", "entity_type text", "entity_id uuid", "seq bigint",
-                              "payload jsonb", "delivered boolean", "attempts int", "last_error text?",
-                              "created_at timestamptz"]),
+                              "payload jsonb", "status text", "attempts int", "next_attempt_at timestamptz",
+                              "last_error text?", "created_at timestamptz"]),
         # one row per attempt; never store PINs, tokens or raw terminal responses (card data)
         ("operation_log", ["id uuid PK", "venue_id uuid >venue", "kind text", "ref_type text?",
                            "ref_id uuid?", "attempt_no int", "outcome text", "error_code text?",
@@ -201,11 +201,13 @@ GROUPS = [
                           "delivered_at timestamptz?", "read_at timestamptz?",
                           "acknowledged_by uuid? >employee"]),
         ("hub_print_job", ["id uuid PK", "kitchen_ticket_id uuid >kitchen_ticket", "device_id uuid >device",
-                           "status text", "is_copy boolean", "attempts int", "last_error text?",
-                           "acked_at timestamptz?"]),
+                           "status text", "is_copy boolean", "attempts int", "next_attempt_at timestamptz",
+                           "last_error text?", "acked_at timestamptz?"]),
         ("hub_fiscal_queue", ["id uuid PK", "sale_id uuid >sale", "status text", "attempts int",
+                              "next_attempt_at timestamptz",
                               "idempotency_key uuid UQ", "last_error text?"]),
         ("hub_cached_roster", ["employee_id uuid PK >employee", "pin_hash text", "role_ids uuid[]",
+                               "failed_pin_count int", "locked_until timestamptz?",
                                "synced_at timestamptz"]),
         ("cloud_received_event", ["event_id uuid PK", "venue_id uuid >venue", "received_at timestamptz"]),
         ("cloud_integration", ["id uuid PK", "venue_id uuid >venue", "kind text", "config jsonb",
@@ -213,6 +215,30 @@ GROUPS = [
         ("cloud_support_incident", ["id uuid PK", "venue_id uuid >venue", "device_id uuid? >device",
                                     "severity text", "description text", "log_ref text?",
                                     "status text", "created_at timestamptz"]),
+        # downward sync: catalogue, roster and settings changes for one venue, read by the hub after its cursor
+        ("cloud_outbox_event", ["event_id uuid PK", "venue_id uuid >venue", "entity_type text", "entity_id uuid",
+                                "seq bigint", "payload jsonb", "created_at timestamptz"]),
+        # one row per cloud event the hub applied, written in the same transaction, so a re-pull is skipped
+        ("hub_inbox_event", ["event_id uuid PK", "seq bigint", "outcome text", "applied_at timestamptz"]),
+        # where each side resumes after being offline; for the cloud as peer, peer_id is the venue
+        ("sync_cursor", ["id uuid PK", "peer_type text", "peer_id uuid", "direction text", "last_seq bigint",
+                         "updated_at timestamptz"]),
+        # must-deliver pushes only (decision D1): tickets, approval and guest requests, acked by the device
+        ("hub_device_delivery", ["id uuid PK", "device_id uuid >device", "event_type text", "ref_id uuid",
+                                 "status text", "attempts int", "next_attempt_at timestamptz",
+                                 "acked_at timestamptz?", "last_error text?", "created_at timestamptz"]),
+        # every card-terminal request and answer, so an interrupted payment is recovered by asking first;
+        # payloads hold references and amounts only, never card data
+        ("hub_terminal_request", ["id uuid PK", "payment_id uuid >payment", "terminal_device_id uuid >device",
+                                  "request_type text", "status text", "request_payload jsonb",
+                                  "response_payload jsonb?", "attempts int", "last_error text?",
+                                  "created_at timestamptz"]),
+        # messages that kept failing, shown to a manager instead of retrying forever
+        ("dead_letter", ["id uuid PK", "source_table text", "ref_id uuid", "payload jsonb", "error text",
+                         "failed_at timestamptz", "resolved_by uuid? >employee", "resolved_at timestamptz?"]),
+        # a guest calling the waiter or asking for the bill from the QR menu
+        ("service_request", ["id uuid PK", "table_session_id uuid >table_session", "kind text", "status text",
+                             "created_at timestamptz", "handled_by uuid? >employee", "handled_at timestamptz?"]),
     ]),
 ]
 
@@ -222,21 +248,35 @@ EXTRA = {
     "business_day": ["UNIQUE KEY `uq_business_day` (`venue_id`, `business_date`)",
                      "CHECK (`status` IN ('open','closing','closed'))"],
     "dining_table": ["UNIQUE KEY `uq_table_label` (`dining_area_id`, `label`)"],
+    "device": ["CHECK (`kind` IN ('cashier','waiter','kds','bar','printer','terminal'))",
+               "CHECK (`status` IN ('pending','active','revoked'))"],
     "tax_group": ["CHECK (`rate_bp` BETWEEN 0 AND 10000)"],
     "modifier_group": ["CHECK (`min_select` >= 0 AND `max_select` >= `min_select`)"],
-    "orders": ["KEY `ix_orders_open` (`venue_id`, `status`)"],
-    "order_check": ["UNIQUE KEY `uq_check_number` (`order_id`, `number`)"],
+    "prep_station": ["CHECK (`kind` IN ('kitchen','bar','packer'))"],
+    "discount": ["CHECK (`kind` IN ('percent','amount'))"],
+    "reason_code": ["CHECK (`kind` IN ('void','discount','refund','comp','no_sale','cash','waste'))"],
+    "orders": ["KEY `ix_orders_open` (`venue_id`, `status`)",
+               "CHECK (`status` IN ('open','closed','cancelled'))"],
+    # one open session per table (G1); closed sessions drop out of the unique key
+    "table_session": ["`open_table_id` CHAR(36) AS (IF(`closed_at` IS NULL, `dining_table_id`, NULL)) STORED",
+                      "UNIQUE KEY `uq_one_open_session_per_table` (`open_table_id`)"],
+    "order_check": ["UNIQUE KEY `uq_check_number` (`order_id`, `number`)",
+                    "CHECK (`status` IN ('open','paid','voided'))"],
     # per-check event stream ordered by sequence number, never by timestamp (rule 5)
     "check_event": ["UNIQUE KEY `uq_check_event_seq` (`check_id`, `seq`)"],
     "order_line": ["CHECK (`state` IN ('draft','sent','accepted','preparing','ready','served','paid',"
                    "'refunded','removed','cancelled','voided'))",
                    "CHECK (`quantity` > 0 AND `unit_price_minor` >= 0)"],
+    "kitchen_ticket": ["CHECK (`status` IN ('held','fired','preparing','ready','bumped','cancelled'))"],
     "qr_order": ["CHECK (`status` IN ('pending','confirmed','rejected','held'))"],
     "payment": ["CHECK (`status` IN ('pending','approved','declined','unknown','failed'))",
                 "CHECK (`amount_minor` > 0 AND `tip_minor` >= 0 AND `change_minor` >= 0)"],
-    "refund": ["CHECK (`amount_minor` > 0)"],
+    "refund": ["CHECK (`status` IN ('pending','approved','declined','unknown','failed'))",
+               "CHECK (`amount_minor` > 0)"],
     "refund_line": ["CHECK (`quantity` > 0 AND `amount_minor` > 0)"],
-    "fiscal_device": ["CHECK (`role` IN ('main','backup'))"],
+    "cash_movement": ["CHECK (`kind` IN ('pay_in','pay_out','drop','no_sale'))"],
+    "fiscal_device": ["CHECK (`role` IN ('main','backup'))",
+                      "CHECK (`status` IN ('ok','paper_out','error','offline','unknown'))"],
     # never two fiscal receipts for one check; corrections and confirmed-failed prints are exempt
     "sale": ["`primary_check_id` CHAR(36) AS (IF(`original_sale_id` IS NULL AND `fiscal_state` <> 'failed', "
              "`check_id`, NULL)) STORED",
@@ -245,16 +285,56 @@ EXTRA = {
              "KEY `ix_sale_state` (`fiscal_state`)",
              "CHECK (`fiscal_state` IN ('fiscal_pending','completed','failed'))"],
     "z_report": ["UNIQUE KEY `uq_z_report` (`fiscal_device_id`, `report_number`)"],
+    "cloud_b2b_invoice": ["CHECK (`status` IN ('queued','submitted','accepted','rejected','failed'))"],
+    "stock_movement": ["CHECK (`kind` IN ('sale','refund','purchase','waste','count','adjustment'))"],
+    "stock_count": ["CHECK (`status` IN ('open','completed','cancelled'))"],
     "audit_event": ["KEY `ix_audit_time` (`venue_id`, `occurred_at`)"],
+    "reconciliation_item": ["CHECK (`kind` IN ('payment_declined','payment_unknown','settlement_mismatch',"
+                            "'fiscal_mismatch','totals_mismatch'))",
+                            "CHECK (`status` IN ('open','resolved'))"],
+    # kind is '<adapter>.<operation>', e.g. terminal.sale, fiscal.last_receipt
     "operation_log": ["KEY `ix_oplog_kind_time` (`kind`, `created_at`)",
-                      "CHECK (`outcome` IN ('success','fail','timeout','unknown'))"],
+                      "CHECK (`outcome` IN ('success','fail','timeout','unknown'))",
+                      "CHECK (REGEXP_LIKE(`kind`, '^(terminal|fiscal|printer|cloud|efaktura)[.][a-z_]+$', 'c'))"],
     "notification": ["KEY `ix_notification_inbox` (`recipient_employee_id`, `read_at`)",
+                     "CHECK (`kind` IN ('order_ready','device_failure','setup','approval','service_request',"
+                     "'manager_alert'))",
                      "CHECK (`severity` IN ('info','warning','critical'))"],
+    # read in (created_at, seq) order, not by next_attempt_at: one stuck event must hold back the ones after it
     "hub_outbox_event": ["UNIQUE KEY `uq_outbox_seq` (`entity_type`, `entity_id`, `seq`)",
-                         "KEY `ix_outbox_pending` (`delivered`, `created_at`)"],
+                         "KEY `ix_outbox_pending` (`status`, `created_at`)",
+                         "CHECK (`status` IN ('pending','delivered','dead'))"],
+    "hub_print_job": ["KEY `ix_print_job_due` (`status`, `next_attempt_at`)",
+                      "CHECK (`status` IN ('pending','sent','acked','failed','dead'))"],
+    "hub_fiscal_queue": ["KEY `ix_fiscal_queue_due` (`status`, `next_attempt_at`)",
+                         "CHECK (`status` IN ('pending','printing','done','dead'))"],
+    "cloud_integration": ["CHECK (`kind` IN ('efaktura','accounting','delivery','import'))",
+                          "CHECK (`status` IN ('active','paused','error'))"],
+    "cloud_support_incident": ["CHECK (`severity` IN ('info','warning','critical'))",
+                               "CHECK (`status` IN ('open','in_progress','resolved'))"],
+    # the hub pulls by (venue_id, seq), so seq is gapless per venue
+    "cloud_outbox_event": ["UNIQUE KEY `uq_cloud_outbox_seq` (`venue_id`, `seq`)"],
+    "hub_inbox_event": ["CHECK (`outcome` IN ('applied','skipped'))"],
+    "sync_cursor": ["UNIQUE KEY `uq_sync_cursor` (`peer_type`, `peer_id`, `direction`)",
+                    "CHECK (`peer_type` IN ('cloud','hub','device'))",
+                    "CHECK (`direction` IN ('up','down'))"],
+    "hub_device_delivery": ["KEY `ix_delivery_due` (`status`, `next_attempt_at`)",
+                            "CHECK (`event_type` IN ('kitchen_ticket','approval_request','service_request'))",
+                            "CHECK (`status` IN ('pending','sent','acked','dead'))"],
+    # one card attempt per terminal at a time (G5): in flight or unknown blocks the terminal until resolved
+    "hub_terminal_request": ["`active_terminal_id` CHAR(36) AS (IF(`status` IN ('sent','unknown'), "
+                             "`terminal_device_id`, NULL)) STORED",
+                             "UNIQUE KEY `uq_one_attempt_per_terminal` (`active_terminal_id`)",
+                             "KEY `ix_terminal_request_state` (`status`, `created_at`)",
+                             "CHECK (`request_type` IN ('sale','refund','void','status'))",
+                             "CHECK (`status` IN ('sent','approved','declined','not_found','unknown','failed'))"],
+    "dead_letter": ["KEY `ix_dead_letter_open` (`resolved_at`, `failed_at`)"],
+    "service_request": ["KEY `ix_service_request_open` (`status`, `created_at`)",
+                        "CHECK (`kind` IN ('call_waiter','bill'))",
+                        "CHECK (`status` IN ('open','handled','cancelled'))"],
 }
 
-LONG_TEXT = {"message", "error_message", "last_error", "contact", "resolution_reason"}
+LONG_TEXT = {"message", "error_message", "last_error", "error", "contact", "resolution_reason"}
 
 
 def sql_type(name, typ):

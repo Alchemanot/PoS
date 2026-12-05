@@ -23,6 +23,7 @@ CREATE TABLE `cloud_b2b_invoice` (
   `status` VARCHAR(255) NOT NULL,
   `last_error` TEXT,
   `submitted_at` DATETIME(6),
+  CHECK (`status` IN ('queued','submitted','accepted','rejected','failed')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -40,6 +41,8 @@ CREATE TABLE `cloud_integration` (
   `config` JSON NOT NULL,
   `status` VARCHAR(255) NOT NULL,
   `last_sync_at` DATETIME(6),
+  CHECK (`kind` IN ('efaktura','accounting','delivery','import')),
+  CHECK (`status` IN ('active','paused','error')),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -52,7 +55,21 @@ CREATE TABLE `cloud_support_incident` (
   `log_ref` VARCHAR(255),
   `status` VARCHAR(255) NOT NULL,
   `created_at` DATETIME(6) NOT NULL,
+  CHECK (`severity` IN ('info','warning','critical')),
+  CHECK (`status` IN ('open','in_progress','resolved')),
   PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE `cloud_outbox_event` (
+  `event_id` CHAR(36) NOT NULL,
+  `venue_id` CHAR(36) NOT NULL,
+  `entity_type` VARCHAR(255) NOT NULL,
+  `entity_id` CHAR(36) NOT NULL,
+  `seq` BIGINT NOT NULL,
+  `payload` JSON NOT NULL,
+  `created_at` DATETIME(6) NOT NULL,
+  UNIQUE KEY `uq_cloud_outbox_seq` (`venue_id`, `seq`),
+  PRIMARY KEY (`event_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- Foreign keys last, so table order doesn't matter
@@ -62,3 +79,4 @@ ALTER TABLE `cloud_received_event` ADD CONSTRAINT `fk_cloud_received_event_venue
 ALTER TABLE `cloud_integration` ADD CONSTRAINT `fk_cloud_integration_venue_id` FOREIGN KEY (`venue_id`) REFERENCES `venue` (`id`);
 ALTER TABLE `cloud_support_incident` ADD CONSTRAINT `fk_cloud_support_incident_venue_id` FOREIGN KEY (`venue_id`) REFERENCES `venue` (`id`);
 ALTER TABLE `cloud_support_incident` ADD CONSTRAINT `fk_cloud_support_incident_device_id` FOREIGN KEY (`device_id`) REFERENCES `device` (`id`);
+ALTER TABLE `cloud_outbox_event` ADD CONSTRAINT `fk_cloud_outbox_event_venue_id` FOREIGN KEY (`venue_id`) REFERENCES `venue` (`id`);

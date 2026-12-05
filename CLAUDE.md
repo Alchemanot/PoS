@@ -16,13 +16,13 @@ The order of authority when sources disagree is: `../reference/CLAUDE.md` (domai
 |---|---|
 | Schema generator `tools/gen_schema_drawio.py` | ✅ Single source of truth for all tables |
 | `db/mysql/01_core.sql`, `02_hub_only.sql`, `03_cloud_only.sql` | ✅ Generated, loaded into local MySQL 8.4 |
-| Local databases `pos_hub` (72 tables), `pos_cloud` (73 tables) | ✅ Built by `tools/load_db.ps1`, seeded from `db/mysql/seed.sql`. `-Suffix _test` builds `pos_hub_test` / `pos_cloud_test` |
-| Phase 1 sync tables (`cloud_outbox_event`, `hub_inbox_event`, `sync_cursor`, `hub_device_delivery`, `hub_terminal_request`, `dead_letter`, `service_request`) | ❌ Not generated yet. Add them in the generator before code depends on them |
-| Migration runner `tools/migrate.js`, `schema_migrations` | ✅ Applies `db/mysql/migrations/NNNN_name[.hub|.cloud].sql`; `load_db.ps1` stamps them on a fresh build. No migrations yet: the first comes with Phase 1 |
+| Local databases `pos_hub` (78 tables), `pos_cloud` (77 tables) | ✅ Built by `tools/load_db.ps1`, seeded from `db/mysql/seed.sql`. `-Suffix _test` builds `pos_hub_test` / `pos_cloud_test` |
+| Phase 1 sync tables (`cloud_outbox_event`, `hub_inbox_event`, `sync_cursor`, `hub_device_delivery`, `hub_terminal_request`, `dead_letter`, `service_request`) | ✅ Generated with design gaps G1–G5, CHECK lists on every status/kind column, `(status, next_attempt_at)` queue indexes. Queues documented in `docs/message-flow.md` |
+| Migration runner `tools/migrate.js`, `schema_migrations` | ✅ Applies `db/mysql/migrations/NNNN_name[.hub|.cloud].sql`; `load_db.ps1` stamps them on a fresh build. `0001`–`0003` (Phase 1) proven equal to a fresh build |
 | Schema drift check `npm run check:schema` | ✅ Regenerates and fails if `db/mysql` or the diagram differ from git. The generator is now deterministic |
 | `shared/` | ✅ db, errors, ids, money, time, idempotency, outbox, audit, oplog, worker, with tests (Phase 0) |
 | `hub/`, `cloud/` application code | ❌ Not started. Added as npm workspaces when their first module is built (Phase 2) |
-| Git | ✅ Repository on `main`, LF line endings (`.gitattributes`). No remote, no CI service yet: `npm run ci` is the local CI |
+| Git | ✅ `main` pushed to `github.com/Alchemanot/PoS` (public), LF line endings (`.gitattributes`). No CI service yet: `npm run ci` is the local CI |
 
 The old prototype in `C:\Users\alcea\PoS system` (PostgreSQL + Fastify) is **reference only**. Its patterns (transaction helper, error mapping, scrypt PINs, signed tokens) may be ported, but **its schema is obsolete**. Never connect this code to its database.
 
@@ -281,9 +281,9 @@ export const MYSQL_STATUS = {
 
 **Upward (hub → cloud), for sales, payments, events and audit:**
 1. A hub service writes the business change **and** a `hub_outbox_event` (event ID, entity, per-entity `seq`, JSON payload) in **one** transaction.
-2. **Exactly one** `outbox-sender` worker per hub (guarded by `GET_LOCK`) reads undelivered events in `(created_at, seq)` order and POSTs them in batches to `cloud /sync/events`.
+2. **Exactly one** `outbox-sender` worker per hub (guarded by `GET_LOCK`) reads `status = 'pending'` events in `(created_at, seq)` order and POSTs them in batches to `cloud /sync/events`.
 3. The cloud applies each event in its own transaction: `INSERT INTO cloud_received_event`. On a duplicate key it skips the event (already applied); otherwise it applies the event and commits. It **stops at the first failure** and returns the last applied `event_id`, so order is preserved.
-4. The hub marks events up to that point `delivered`, then backs off and retries the rest. After N failures the event moves to `dead_letter` and a manager is notified.
+4. The hub marks events up to that point `delivered`, then backs off (`attempts`, `next_attempt_at`) and retries the rest. After N failures the event becomes `dead`, a `dead_letter` row is written and a manager is notified.
 
 **Downward (cloud → hub), for catalogue, roster and settings:** the cloud writes `cloud_outbox_event` (per-venue `seq`). The hub's `inbox-puller` asks for events after `sync_cursor.last_seq`, applies each one with a `hub_inbox_event` row in the same transaction (duplicates skipped), then moves the cursor. A new hub, or one that is too far behind, gets a full snapshot first.
 
@@ -301,8 +301,8 @@ export async function enqueue(conn, { entityType, entityId, payload }) {
     { entityType, entityId });
   // Insert the event; it becomes visible to the sender only when the caller commits.
   await conn.query(
-    `INSERT INTO hub_outbox_event (event_id, entity_type, entity_id, seq, payload, delivered, attempts, created_at)
-     VALUES (:id, :entityType, :entityId, :seq, :payload, FALSE, 0, UTC_TIMESTAMP(6))`,
+    `INSERT INTO hub_outbox_event (event_id, entity_type, entity_id, seq, payload, status, attempts, next_attempt_at, created_at)
+     VALUES (:id, :entityType, :entityId, :seq, :payload, 'pending', 0, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
     { id: uuidv7(), entityType, entityId, seq: Number(next), payload: JSON.stringify(payload) });
 }
 ```
@@ -414,7 +414,7 @@ export async function runWorker(pool, name, processBatch, { idleMs = 1000, maxBa
 
 | Worker | Reads | Writes | Gives up after N tries → |
 |---|---|---|---|
-| `outbox-sender` | hub_outbox_event | delivered, attempts, last_error | dead_letter + manager notification |
+| `outbox-sender` | hub_outbox_event | status, attempts, next_attempt_at, last_error | dead_letter + manager notification |
 | `inbox-puller` | cloud API | hub_inbox_event, sync_cursor, catalogue tables | sync paused + support alert |
 | `print` | hub_print_job | status, attempts, acked_at | backup printer, then floor alert |
 | `fiscal` | hub_fiscal_queue, sale | fiscal_number, fiscal_state | sales blocked on that device + manager alert |
@@ -441,7 +441,7 @@ export async function runWorker(pool, name, processBatch, { idleMs = 1000, maxBa
 | Symptom | First check | Then look in |
 |---|---|---|
 | Ticket didn't reach the kitchen | `SELECT status, attempts, last_error FROM hub_print_job WHERE kitchen_ticket_id = ?` | `kitchen` module, `print` worker, printer adapter |
-| Cloud totals ≠ hub totals | `SELECT COUNT(*), MIN(created_at) FROM hub_outbox_event WHERE delivered = FALSE` + `dead_letter` | `sync` module, `outbox-sender` |
+| Cloud totals ≠ hub totals | `SELECT COUNT(*), MIN(created_at) FROM hub_outbox_event WHERE status = 'pending'` + `dead_letter` | `sync` module, `outbox-sender` |
 | Card payment stuck "processing" | `SELECT * FROM hub_terminal_request WHERE payment_id = ?` + `operation_log` for that ref | `payments`, `terminal-recovery` |
 | Day won't close | `SELECT id, fiscal_state FROM sale WHERE fiscal_state <> 'completed'` | `fiscal` worker, `fiscal_device` status |
 | 409 errors on a busy table | `check_event` seq for the check, `order_check.version` | `orders` service: is the client reloading after STALE_VERSION? |

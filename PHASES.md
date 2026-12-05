@@ -59,8 +59,8 @@ This plan takes the POS from the current schema to a system running in a live ve
 - Add the indexes the queues are read by: (`status`, `next_attempt_at`) on every queue table.
 
 **Done when**
-- [ ] The generator outputs the new tables, the diagram shows them in "Sync & infrastructure", and CI passes.
-- [ ] A one-page "message flow" note exists in `docs/` naming every queue, who writes to it, who reads it, and what happens after the last retry.
+- [x] The generator outputs the new tables, the diagram shows them in "Sync & infrastructure", and CI passes.
+- [x] A one-page "message flow" note exists in `docs/` naming every queue, who writes to it, who reads it, and what happens after the last retry.
 
 ---
 
