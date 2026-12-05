@@ -458,7 +458,6 @@ export async function runWorker(pool, name, processBatch, { idleMs = 1000, maxBa
 
 - **Runner:** `node:test` (built into Node, no extra dependency).
 - **Integration tests use a real MySQL database**, never mocks of SQL. They run against `pos_hub_test` / `pos_cloud_test` (settings in `.env.test`), built by `load_db.ps1 -Suffix _test`.
-  `// shortcut: until pos_dev is granted pos_hub_test, .env.test points at pos_hub, so test rows accumulate there; rebuild with load_db.ps1 -Recreate, and switch back before Phase 2.`
 - Tests use fresh UUIDs per test instead of cleaning tables, so test files run in parallel.
 - **Each module has `test/<module>.test.js`.** It runs in isolation and seeds its own rows with fixed UUIDs (`00000000-0000-7000-8000-0000000000NN`, the seed convention).
 - **Always tested (ponytail agrees, these are never "trivial"):** money arithmetic and tax totals, idempotent replay, optimistic-lock conflicts, outbox ordering and duplicate delivery, the card-timeout recovery paths, the never-two-fiscal-receipts paths, permission checks, business-day cut-off at 00:00–04:00.
