@@ -39,13 +39,28 @@ INSERT INTO role (id, name) VALUES
 ('00000000-0000-7000-8000-000000000033', 'Bartender'),
 ('00000000-0000-7000-8000-000000000034', 'Cook');
 
--- pin_hash is a placeholder: nobody can log in with seed staff until real PIN hashing exists.
+-- Dev-only PINs (never load this seed outside local dev): owner 1111, manager 2222, waiter 3333,
+-- bartender 4444, cook 5555. Hash format scrypt$<salt>$<hex>, as hub/src/modules/staff/pin.js makes.
 INSERT INTO employee (id, organization_id, full_name, pin_hash, language, active, created_at) VALUES
-('00000000-0000-7000-8000-000000000040', '00000000-0000-7000-8000-000000000001', 'Ана Сопственик', 'seed-placeholder', 'mk', 1, UTC_TIMESTAMP(6)),
-('00000000-0000-7000-8000-000000000041', '00000000-0000-7000-8000-000000000001', 'Марко Менаџер',  'seed-placeholder', 'mk', 1, UTC_TIMESTAMP(6)),
-('00000000-0000-7000-8000-000000000042', '00000000-0000-7000-8000-000000000001', 'Елена Келнер',   'seed-placeholder', 'mk', 1, UTC_TIMESTAMP(6)),
-('00000000-0000-7000-8000-000000000043', '00000000-0000-7000-8000-000000000001', 'Арбен Шанкер',   'seed-placeholder', 'sq', 1, UTC_TIMESTAMP(6)),
-('00000000-0000-7000-8000-000000000044', '00000000-0000-7000-8000-000000000001', 'Стефан Готвач',  'seed-placeholder', 'mk', 1, UTC_TIMESTAMP(6));
+('00000000-0000-7000-8000-000000000040', '00000000-0000-7000-8000-000000000001', 'Ана Сопственик', 'scrypt$seed40dev0salt$01f82044ccefd16eb6898be408094b6c71645c7edb3bad48081852a0f75846b6', 'mk', 1, UTC_TIMESTAMP(6)),
+('00000000-0000-7000-8000-000000000041', '00000000-0000-7000-8000-000000000001', 'Марко Менаџер',  'scrypt$seed41dev0salt$5abf0f8d8dfb0f94bfc9d733fd635a69df78f2adc569cbfef514ac688bc41247', 'mk', 1, UTC_TIMESTAMP(6)),
+('00000000-0000-7000-8000-000000000042', '00000000-0000-7000-8000-000000000001', 'Елена Келнер',   'scrypt$seed42dev0salt$ca55ed297b4d82aeebb5b191ff029d4fb0e202a460cc219de3145cf0b682559e', 'mk', 1, UTC_TIMESTAMP(6)),
+('00000000-0000-7000-8000-000000000043', '00000000-0000-7000-8000-000000000001', 'Арбен Шанкер',   'scrypt$seed43dev0salt$428708a9a78f82bc31cb9edda28d6ba6aaa686b792afd95a3757ff80e329d1cf', 'sq', 1, UTC_TIMESTAMP(6)),
+('00000000-0000-7000-8000-000000000044', '00000000-0000-7000-8000-000000000001', 'Стефан Готвач',  'scrypt$seed44dev0salt$39f63b13dab4dc204bffc92b74d4f8a4b74c09d6c8a2f39eaad41ee186765968', 'mk', 1, UTC_TIMESTAMP(6));
+
+-- Permissions the hub checks so far (design §2); Owner and Manager hold all of them, with no amount limit.
+INSERT INTO permission (id, code, description) VALUES
+('00000000-0000-7000-8000-000000000081', 'device.manage', 'Issue enrolment codes and revoke devices'),
+('00000000-0000-7000-8000-000000000082', 'day.open', 'Open the business day'),
+('00000000-0000-7000-8000-000000000083', 'day.close', 'Close the business day');
+
+INSERT INTO role_permission (role_id, permission_id, limit_minor) VALUES
+('00000000-0000-7000-8000-000000000030', '00000000-0000-7000-8000-000000000081', NULL),
+('00000000-0000-7000-8000-000000000030', '00000000-0000-7000-8000-000000000082', NULL),
+('00000000-0000-7000-8000-000000000030', '00000000-0000-7000-8000-000000000083', NULL),
+('00000000-0000-7000-8000-000000000031', '00000000-0000-7000-8000-000000000081', NULL),
+('00000000-0000-7000-8000-000000000031', '00000000-0000-7000-8000-000000000082', NULL),
+('00000000-0000-7000-8000-000000000031', '00000000-0000-7000-8000-000000000083', NULL);
 
 INSERT INTO employee_role (employee_id, role_id) VALUES
 ('00000000-0000-7000-8000-000000000040', '00000000-0000-7000-8000-000000000030'),

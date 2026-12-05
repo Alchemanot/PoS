@@ -186,7 +186,7 @@ Inside the phases, build a **cash-only slice end to end** before widening any mo
 
 Why: the slice touches every shared piece (idempotency, outbox, event + projection, workers, adapters), so their bugs show up before 11 modules depend on them.
 
-## 7. Decisions (all four accepted by the owner, 2026-12-05)
+## 7. Decisions (all accepted by the owner, 2026-12-05)
 
 | # | Question | Decision |
 |---|---|---|
@@ -194,6 +194,8 @@ Why: the slice touches every shared piece (idempotency, outbox, event + projecti
 | D2 | How the fiscal printer is wired. The hub's `fiscal` worker drives it through an adapter, which needs the printer reachable from the hub box (LAN or serial-over-IP). If it is USB on the cashier PC, a small bridge on that PC is needed. | Ask the fiscal producer; prefer a LAN model so the hub drives it directly. |
 | D3 | `PHASES.md` Phase 0 asks for Docker Compose. | Skip it; the local MySQL service and `load_db.ps1` do the job. Change Phase 0's "done when". |
 | D4 | Lock timeout 2 min, session 12 h, approval 60 s, PIN lockout 5 tries / 5 min. | Accept as defaults in `.env.example`; venues rarely change them. |
+| D5 | Phase 2 lists cloud admin, but nothing carries its edits to the hub before Phase 3. | Move cloud venue/staff admin to Phase 3 (owner, 2026-12-05). |
+| D6 | How a tablet proves it may enrol. | A signed 15-minute QR code that carries the new device's id, so a second use collides on the primary key: no code table (owner, 2026-12-05). The first device's code comes from `npm run enrol-code -w hub` on the hub box. |
 
 ## Open questions carried from the reference (never hard-coded)
 Tax-letter mapping, takeaway VAT, tax rounding per producer, whether card sales need a fiscal receipt, tips/service charges fiscal treatment, backup-device threshold, e-Faktura status, bank ECR capabilities (reference §8). Each sits behind config or an adapter.

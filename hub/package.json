@@ -1,0 +1,14 @@
+{
+  "name": "hub",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=../.env src/server.js",
+    "enrol-code": "node --env-file=../.env src/cli/enrol-code.js",
+    "test": "node --env-file=../.env.test --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "fastify": "^5.12.8",
+    "shared": "*"
+  }
+}

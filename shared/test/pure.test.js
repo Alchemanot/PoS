@@ -4,6 +4,33 @@ import assert from 'node:assert/strict';
 import { toMinor, sumMinor, mulMinor } from '../src/money.js';
 import { uuidv7 } from '../src/ids.js';
 import { businessDate } from '../src/time.js';
+import { signToken, verifyToken } from '../src/tokens.js';
+import { PROTOCOL_VERSION, protocolSupported } from '../src/protocol.js';
+
+// Tokens: a genuine token of the right type verifies; wrong type, tampering, expiry or another secret never do.
+test('tokens: type, signature and expiry are all enforced', () => {
+  const secret = 'test-secret-test-secret-test-secret!!', exp = Date.now() + 60_000;
+  const t = signToken({ type: 'session', employeeId: 'e1', exp }, secret);
+  assert.equal(verifyToken(t, secret, 'session').employeeId, 'e1');
+  assert.equal(verifyToken(t, secret, 'approval'), null);                 // a session can't pass as an approval
+  assert.equal(verifyToken(t, 'another-secret-another-secret-12345', 'session'), null);
+  const [body, sig] = t.split('.');
+  const tampered = Buffer.from(JSON.stringify({ type: 'session', employeeId: 'boss', exp })).toString('base64url');
+  assert.equal(verifyToken(`${tampered}.${sig}`, secret, 'session'), null);
+  assert.equal(verifyToken(`${body}.${sig}.x`, secret, 'session'), null);
+  assert.equal(verifyToken(signToken({ type: 'session', exp: Date.now() - 1 }, secret), secret, 'session'), null);
+  for (const junk of [undefined, '', 'abc', '.']) assert.equal(verifyToken(junk, secret, 'session'), null);
+  assert.throws(() => signToken({ type: 'session' }, secret), TypeError);   // no token without an expiry
+});
+
+// Protocol: the current version and two behind are served, never newer, never below the emergency minimum.
+test('protocol: supported range is [current - 2, current] above the minimum', () => {
+  assert.ok(protocolSupported(PROTOCOL_VERSION));
+  assert.equal(protocolSupported(PROTOCOL_VERSION + 1), false);
+  assert.equal(protocolSupported(PROTOCOL_VERSION - 3), false);
+  assert.equal(protocolSupported(PROTOCOL_VERSION, PROTOCOL_VERSION + 1), false);
+  assert.equal(protocolSupported(NaN), false);
+});
 
 // Money: DB strings become safe integers; floats and overflow are refused.
 test('money: BIGINT strings convert, floats and junk are refused', () => {

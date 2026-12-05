@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
-  "workspaces": ["shared"],
+  "workspaces": ["shared", "hub"],
   "scripts": {
     "test": "npm test --workspaces --if-present && node --env-file=.env.test --test tools/*.test.js",
     "migrate": "node --env-file=.env tools/migrate.js",

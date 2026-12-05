@@ -36,9 +36,11 @@ try {
         }
     }
     foreach ($db in $targets.Keys) {
+        $scope = if ($db -like 'pos_hub*') { 'hub' } else { 'cloud' }
         $files = @("$sqlDir/01_core.sql", "$sqlDir/$($targets[$db])")
         Invoke-Sql "DROP DATABASE IF EXISTS $db; CREATE DATABASE $db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci" | Out-Null
-        $sources = $files; if (Test-Path $seed) { $sources += $seed }
+        # Seed: shared demo data, then the scope's own (seed.hub.sql holds the hub-only PIN roster).
+        $sources = $files; foreach ($s in @($seed, "$sqlDir/seed.$scope.sql")) { if (Test-Path $s) { $sources += $s } }
         $load = "SET time_zone='+00:00'; " + (($sources | ForEach-Object { "source $_;" }) -join ' ')
         Invoke-Sql $load $db | Out-Null
         $expected = @(Select-String -Path $files -Pattern '^CREATE TABLE').Count
@@ -46,7 +48,6 @@ try {
         Write-Host "${db}: $actual/$expected tables"
         if ($actual -ne $expected) { exit 1 }
         # The full scripts already contain every migration, so stamp them applied (same names and checksums as tools/migrate.js).
-        $scope = if ($db -like 'pos_hub*') { 'hub' } else { 'cloud' }
         $stamp = Get-ChildItem $migrations -Filter *.sql | Sort-Object Name | Where-Object {
             $_.Name -match '^(\d{4}_[\w-]+?)(?:\.(hub|cloud))?\.sql$' -and (-not $Matches[2] -or $Matches[2] -eq $scope)
         } | ForEach-Object {

@@ -69,17 +69,16 @@ This plan takes the POS from the current schema to a system running in a live ve
 **Goal:** a manager can set up a venue, and staff can log in on an enrolled device.
 
 **Build**
-- **Cloud admin:** organization, venue settings (business-day cutoff, offline card policy, QR settings, default language), revenue centers, dining areas, and a table floor-plan editor (`pos_x`, `pos_y`, QR code per table).
-- **Staff:** employees, `employee_venue`, roles, permissions, and per-role limits (`role_permission.limit_minor`, e.g. the largest discount without approval).
+- ~~Cloud admin and staff editing~~: **moved to Phase 3** (decision D5, 2026-12-05), so they arrive with the cloud → hub sync that delivers them. Until then the hub's venue, staff, roles and permissions come from the seed.
 - **PIN login on the hub:** checked against `hub_cached_roster`, so it works with the internet down. Lock out after repeated wrong PINs.
 - **Device enrolment:** a one-time code links a device to the venue and stores `enrolment_cert_fingerprint`. Devices talk to the hub over mutual TLS. Unknown or revoked devices are refused. `last_seen_at` is updated by a heartbeat.
 - **Business day:** open and close with `business_day_cutoff` (e.g. a sale at 02:00 belongs to the previous day). Staff clock in and out (`shift`).
 - **Protocol version check:** the hub refuses device app versions it doesn't support and tells them to update.
 
 **Done when**
-- [ ] A new tablet can be enrolled, a waiter can log in with a PIN, and the login works with the cloud disconnected.
-- [ ] A revoked device is refused on its next request.
-- [ ] Permission checks are enforced on the hub, not only hidden in the UI.
+- [x] A new tablet can be enrolled, a waiter can log in with a PIN, and the login works with the cloud disconnected.
+- [x] A revoked device is refused on its next request.
+- [x] Permission checks are enforced on the hub, not only hidden in the UI.
 
 ---
 
@@ -88,6 +87,7 @@ This plan takes the POS from the current schema to a system running in a live ve
 **Goal:** the menu is edited in the cloud and reaches every venue hub reliably, including after an outage.
 
 **Build**
+- **Cloud venue and staff admin** (moved from Phase 2): organization, venue settings (business-day cutoff, offline card policy, QR settings, default language), revenue centers, dining areas, a table floor-plan editor (`pos_x`, `pos_y`, QR code per table), employees, `employee_venue`, roles, permissions and per-role limits (`role_permission.limit_minor`). The roster sync must not overwrite the hub's PIN lockout columns (G3).
 - **Cloud catalogue admin:** menus, nested menu groups, items (MK/SQ/EN names, descriptions, allergens), variations, tax groups (locked once used on a sale), price levels and dayparts, modifier groups/options (including nested ones via `parent_option_id`), discounts, service charges, reason codes.
 - **Kitchen routing setup:** prep stations, `station_route` (by item or group, by dining option, overrides), `station_output` (main and backup printer or KDS per station), one fallback station per venue.
 - **Sync downward:**

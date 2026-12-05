@@ -16,12 +16,13 @@ The order of authority when sources disagree is: `../reference/CLAUDE.md` (domai
 |---|---|
 | Schema generator `tools/gen_schema_drawio.py` | ✅ Single source of truth for all tables |
 | `db/mysql/01_core.sql`, `02_hub_only.sql`, `03_cloud_only.sql` | ✅ Generated, loaded into local MySQL 8.4 |
-| Local databases `pos_hub` (78 tables), `pos_cloud` (77 tables) | ✅ Built by `tools/load_db.ps1`, seeded from `db/mysql/seed.sql`. `-Suffix _test` builds `pos_hub_test` / `pos_cloud_test` |
+| Local databases `pos_hub` (78 tables), `pos_cloud` (77 tables) | ✅ Built by `tools/load_db.ps1`, seeded from `db/mysql/seed.sql` (+ `seed.hub.sql`: the dev PIN roster; dev PINs in its header comment). `-Suffix _test` builds `pos_hub_test` / `pos_cloud_test` |
 | Phase 1 sync tables (`cloud_outbox_event`, `hub_inbox_event`, `sync_cursor`, `hub_device_delivery`, `hub_terminal_request`, `dead_letter`, `service_request`) | ✅ Generated with design gaps G1–G5, CHECK lists on every status/kind column, `(status, next_attempt_at)` queue indexes. Queues documented in `docs/message-flow.md` |
 | Migration runner `tools/migrate.js`, `schema_migrations` | ✅ Applies `db/mysql/migrations/NNNN_name[.hub|.cloud].sql`; `load_db.ps1` stamps them on a fresh build. `0001`–`0003` (Phase 1) proven equal to a fresh build |
 | Schema drift check `npm run check:schema` | ✅ Regenerates and fails if `db/mysql` or the diagram differ from git. The generator is now deterministic |
 | `shared/` | ✅ db, errors, ids, money, time, idempotency, outbox, audit, oplog, worker, with tests (Phase 0) |
-| `hub/`, `cloud/` application code | ❌ Not started. Added as npm workspaces when their first module is built (Phase 2) |
+| `hub/` application code | ✅ Phase 2: Fastify app over mutual TLS (`app.js`, `server.js`), modules `devices` (QR enrolment, heartbeat, revoke), `staff` (PIN login, lockout, approval, `requirePermission`), `venue` (business day, shifts), `sync` (sync state). Tests run over real TLS with the certificates in `hub/test/fixtures` |
+| `cloud/` application code | ❌ Not started. Cloud admin moved to Phase 3 with the sync that delivers it (decision D5) |
 | Git | ✅ `main` pushed to `github.com/Alchemanot/PoS` (public), LF line endings (`.gitattributes`). No CI service yet: `npm run ci` is the local CI |
 
 The old prototype in `C:\Users\alcea\PoS system` (PostgreSQL + Fastify) is **reference only**. Its patterns (transaction helper, error mapping, scrypt PINs, signed tokens) may be ported, but **its schema is obsolete**. Never connect this code to its database.
@@ -76,6 +77,7 @@ npm install                         # install all workspaces
 npm test                            # every module's tests, hub + cloud + shared
 npm test -w hub -- --test-name-pattern=payments   # one module only
 npm run start -w hub                # hub API on the LAN
+npm run enrol-code -w hub -- --kind cashier --name "Till 1" --by <employee id>   # QR code for the venue's first device
 npm run start -w cloud              # cloud API
 npm run worker -w hub -- outbox-sender   # run ONE worker in the foreground, for debugging
 npm run diag -w hub                 # health snapshot: queues, stuck rows, device status (§9)
@@ -367,6 +369,8 @@ const timeout = (ms) => new Promise((_, reject) => setTimeout(() => reject(Objec
 
 ### 7.4 Idempotency (every mutating endpoint)
 
+**Exempt, on purpose:** routes whose answer is a secret (`POST /auth/pin-login`, `/auth/approve`, `/devices/enrolment-codes`: a token must never sit in `idempotency_record`, and a retry just issues a fresh one) and routes that are idempotent by nature (`/devices/enrol`: a retry by the same certificate returns the same device; `/devices/heartbeat` only overwrites "last seen"). Every other mutating route takes the key.
+
 ```js
 // shared/src/idempotency.js: run a command once per key and replay the stored response on retries.
 import { AppError } from './errors.js'; // clean 422 for a reused key
@@ -479,6 +483,8 @@ export async function runWorker(pool, name, processBatch, { idleMs = 1000, maxBa
 | `CLOUD_URL`, `HUB_CLIENT_CERT`, `HUB_CLIENT_KEY` | hub | upward sync endpoint and the hub's identity |
 | `TLS_CERT`, `TLS_KEY` | hub | the hub's TLS identity; devices are pinned by certificate fingerprint, so no CA |
 | `TERMINAL_ADAPTER`, `FISCAL_ADAPTER`, `PRINTER_ADAPTER` | hub | `fake` or a vendor file name |
+| `HUB_PORT` | hub | HTTPS port for devices (default 8443) |
+| `PROTOCOL_MIN` | hub | emergency floor: refuse device protocol versions below it (default 1) |
 | `POS_FAKE_FAULT` | hub (dev/test only) | fault injection for the fakes |
 | `LOG_LEVEL` | all | `debug` locally, `info` in production |
 
